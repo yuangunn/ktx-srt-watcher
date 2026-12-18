@@ -18,6 +18,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 
 from pykorail import (
+    AccessRestrictedError,
     AdultPassenger,
     ChildPassenger,
     Korail,
@@ -31,7 +32,7 @@ from pykorail import (
 from pykorail.device import DeviceProfile, profile_by_id, random_profile
 
 from ..models import Passengers, Reservation, Train, Watch
-from .base import journey_key
+from .base import ProviderBlocked, journey_key
 
 log = logging.getLogger("ticket_watcher")
 
@@ -58,7 +59,10 @@ class KorailProvider:
 
     def login(self, user_id: str, password: str) -> None:
         self._client = Korail(device_profile=self._profile)
-        self._client.login(user_id, password)
+        try:
+            self._client.login(user_id, password)
+        except AccessRestrictedError as e:
+            raise ProviderBlocked(str(e)) from e
 
     def search(self, watch: Watch) -> list[Train]:
         if self._client is None:
@@ -82,6 +86,10 @@ class KorailProvider:
             # The watch's whole window is in the past; the daily prune will
             # drop it, and there is nothing to find meanwhile.
             return []
+        except AccessRestrictedError as e:
+            # -2000 이용제한: KORAIL's anti-automation check refused us. Not
+            # an error of this watch, so it must not read as one.
+            raise ProviderBlocked(str(e)) from e
 
         result: list[Train] = []
         for r in raws:

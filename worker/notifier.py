@@ -294,6 +294,55 @@ def notify_search_failed(
                       text, priority=pushover.PRIORITY_HIGH)
 
 
+def format_provider_blocked(provider: str, error_msg: str) -> str:
+    label = PROVIDER_LABEL.get(provider, provider)
+    return (
+        f"⛔ {label} 이용제한 — 자동 감시 멈춤\n"
+        f"\n"
+        f"{label}이 이 감시기를 미허가 자동화 도구(매크로)로 보고 좌석 조회를 "
+        f"막았습니다. 좌석이 나와도 알림이 가지 않습니다.\n"
+        f"\n"
+        f"사유: {error_msg}\n"
+        f"\n"
+        f"앱 개편 오류가 아니라 {label}의 자동화 차단이라 우회하지 않습니다. "
+        f"막힌 채로 계속 조회하면 제한이 길어지고 계정에도 좋지 않아 자동 조회를 "
+        f"멈췄습니다. 좌석은 {label} 앱에서 직접 확인해 주세요. "
+        f"'지금 확인'을 누르면 한 번만 다시 시도합니다."
+    )
+
+
+def notify_provider_blocked(
+    provider: str, error_msg: str, *, push: bool = False,
+    session: _PostSession | None = None,
+) -> None:
+    """Same opt-in as the login alert: nothing here is fixable at 3am."""
+    text = format_provider_blocked(provider, error_msg)
+    bot_token = os.environ.get("TELEGRAM_BOT_TOKEN")
+    chat_id = os.environ.get("TELEGRAM_CHAT_ID")
+    if bot_token and chat_id:
+        send_telegram(bot_token, chat_id, text, session=session)
+    if push:
+        pushover.send(f"⛔ {PROVIDER_LABEL.get(provider, provider)} 이용제한",
+                      text, priority=pushover.PRIORITY_HIGH)
+
+
+def format_provider_unblocked(provider: str) -> str:
+    label = PROVIDER_LABEL.get(provider, provider)
+    return f"✅ {label} 이용제한 해제 — 자동 감시를 재개했습니다."
+
+
+def notify_provider_unblocked(
+    provider: str, *, push: bool = False, session: _PostSession | None = None,
+) -> None:
+    text = format_provider_unblocked(provider)
+    bot_token = os.environ.get("TELEGRAM_BOT_TOKEN")
+    chat_id = os.environ.get("TELEGRAM_CHAT_ID")
+    if bot_token and chat_id:
+        send_telegram(bot_token, chat_id, text, session=session)
+    if push:
+        pushover.send("✅ 이용제한 해제", text, priority=pushover.PRIORITY_HIGH)
+
+
 def format_search_recovered(provider: str) -> str:
     label = PROVIDER_LABEL.get(provider, provider)
     return f"✅ {label} 검색 복구 — 감시를 재개했습니다."

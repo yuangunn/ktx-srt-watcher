@@ -15,7 +15,7 @@ from . import reminders
 from . import remote
 from . import reservations
 from . import state as state_mod
-from .adapters.base import Provider
+from .adapters.base import Provider, ProviderBlocked
 from .adapters.korail import KorailProvider
 from .logsafe import wid as _wid
 from .matcher import find_new_trains
@@ -126,6 +126,7 @@ def _load_active_watches(config: dict[str, Any]) -> list[Watch]:
 @dataclass(frozen=True)
 class _RunOptions:
     """What the settings and the trigger decide for this run."""
+    manual: bool
     allow_waiting: bool
     renotify: bool
     login_push: bool
@@ -150,6 +151,7 @@ def _run_options(settings: dict[str, Any], event_name: str | None, now_iso: str)
     quiet_start = settings.get("quiet_hours_start") or None
     quiet_end = settings.get("quiet_hours_end") or None
     return _RunOptions(
+        manual=is_manual,
         allow_waiting=bool(settings.get("allow_waiting_list", False)),
         renotify=bool(settings.get("renotify_while_available", False)),
         # Default off: a broken login is not actionable until morning, so it
@@ -223,7 +225,11 @@ def run_watches(
     # Record this *actual* poll (skip runs returned earlier, so they're never
     # counted). PWA stats read poll_history instead of GHA run counts.
     state_mod.record_poll(state, now_iso, new_train_total)
-    if opts.summarize_empty and new_train_total == 0:
+    # "확인 완료 · 잔여 0건" after a refused search told the user nothing
+    # was free when nothing had been looked at. Say nothing instead; the
+    # outage alert already explains.
+    searched_all = not any(state_mod.has_outage(state, p) for p in by_provider)
+    if opts.summarize_empty and new_train_total == 0 and searched_all:
         _send_summary(hooks.summary, active, opts.silent)
 
 
@@ -234,7 +240,17 @@ def _poll_provider(
 ) -> int:
     """Log in, settle earlier holds, then check each watch. Returns the
     number of newly found trains."""
-    if not _login(provider_name, provider, cred, state, now_iso, opts.login_push):
+    if state_mod.provider_block(state, provider_name) and not opts.manual:
+        # Only a person pressing 지금 확인 retries a blocked provider; a
+        # timer knocking on it every few minutes is the very pattern that
+        # got us restricted.
+        log.warning("[%s] 이용제한 상태 — 자동 조회 건너뜀 (지금 확인으로만 재시도)", provider_name)
+        return 0
+    try:
+        if not _login(provider_name, provider, cred, state, now_iso, opts.login_push):
+            return 0
+    except ProviderBlocked as e:
+        _on_blocked(provider_name, state, now_iso, str(e), opts)
         return 0
     # Settle holds placed on earlier runs before hunting again: a hold that
     # lapsed unpaid re-arms auto-reserve here, so this poll can re-reserve.
@@ -242,6 +258,13 @@ def _poll_provider(
         provider, watches, state, now_iso,
         notify_rearmed_fn=hooks.auto_reserve_rearmed,
     )
+    return _search_watches(provider_name, provider, watches, state, now_iso, opts, hooks)
+
+
+def _search_watches(
+    provider_name: str, provider: Provider, watches: list[Watch],
+    state: dict[str, Any], now_iso: str, opts: _RunOptions, hooks: _Hooks,
+) -> int:
     found = 0
     any_watch_ok = False
     last_watch_err: Exception | None = None
@@ -249,6 +272,11 @@ def _poll_provider(
         try:
             found += _process_watch(watch, provider, state, now_iso, opts, hooks)
             any_watch_ok = True
+        except ProviderBlocked as e:
+            # Stop at the first refusal: walking the remaining watches would
+            # repeat the request that was just refused.
+            _on_blocked(provider_name, state, now_iso, str(e), opts)
+            return found
         except Exception as e:
             last_watch_err = e
             log.exception("[%s] watch %s failed: %s", provider_name, _wid(watch.id), e)
@@ -256,7 +284,26 @@ def _poll_provider(
         provider_name, state, now_iso, bool(watches), any_watch_ok,
         last_watch_err, opts.login_push,
     )
+    if any_watch_ok and state_mod.clear_provider_block(state, provider_name):
+        log.info("[%s] 이용제한 해제 — 자동 조회 재개", provider_name)
+        _safe_notify("block-lifted", notifier.notify_provider_unblocked,
+                     provider_name, push=opts.login_push)
     return found
+
+
+def _on_blocked(
+    provider_name: str, state: dict[str, Any], now_iso: str, reason: str,
+    opts: _RunOptions,
+) -> None:
+    log.error("[%s] 이용제한 — 자동 조회를 멈춥니다: %s", provider_name, reason)
+    newly = state_mod.record_provider_block(state, provider_name, now_iso, reason)
+    # The block supersedes a generic search outage; keeping both would send
+    # two "복구" messages when it lifts.
+    state_mod.clear_search_failure(state, provider_name)
+    # A manual check always gets an answer, even "still blocked".
+    if newly or opts.manual:
+        _safe_notify("provider-block", notifier.notify_provider_blocked,
+                     provider_name, reason, push=opts.login_push)
 
 
 def _login(
@@ -265,6 +312,8 @@ def _login(
 ) -> bool:
     try:
         provider.login(*cred)
+    except ProviderBlocked:
+        raise  # not a credentials problem; the caller stops polling
     except Exception as e:
         # A failed login used to be logged and skipped, which is the
         # quietest way this system can die: the run still succeeds, the

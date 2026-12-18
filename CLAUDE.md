@@ -66,6 +66,10 @@ GitHub 호스팅. 설치·보안 수칙: `docs/SELF_HOSTED_RUNNER.md` — 특히
   들어가므로 state(`korail_android_id`)에 함께 저장해 재사용
 - **기기 프로파일 고정**: 매 실행 다른 기기로 보이면 봇처럼 보인다. 프로파일 id를
   state(`korail_device_profile`)에 저장해 재사용 (위 `android_id`와 함께)
+- **`-2000` 이용제한은 우회하지 않는다**: 코레일이 2026-11 중순부터 자동화 도구를 일부러
+  막는 응답이다. 어댑터가 `ProviderBlocked`로 올리면 main이 자동 조회를 멈추고
+  (`state.provider_blocks`), "지금 확인"만 1회 재시도한다. 탐지 우회(기기·IP 바꾸기,
+  토큰 역분석)는 하지 않는다. `docs/PYKORAIL_MAINTENANCE.md` 3-1
 - `search()`는 `time_min~time_max` 범위, `train_types` 일치, **잔여석 1석 이상**인 열차만 반환
 - 로그인 세션은 함수 호출 단위. Actions 매 실행마다 새로 로그인
 - **구 SRT 워치**: `provider: "srt"` 워치는 CF Worker의 `GET /config`가 KV에서
@@ -139,6 +143,7 @@ CF Worker 쪽 시크릿(`npx wrangler secret put`): `GITHUB_TOKEN`,
 - `tests/test_adapters.py`: 어댑터 스모크 + pykorail 매핑. CI에서 돈다 —
   실 계정이 필요한 통합 테스트만 수동 (`api-probe` 워크플로 dispatch)
 - `tests/test_search_failure.py`: provider 전체 검색 실패 감지(감시 중단 알림)
+- `tests/test_provider_block.py`: -2000 이용제한 시 자동 조회 중지, 지금 확인 1회 재시도
 - `tests/test_vendor_wheel.py`: vendored 휠 RECORD 정합성, 풀기/묶기 왕복, 앱 버전 패치
 
 ## MVP 단계

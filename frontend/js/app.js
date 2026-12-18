@@ -1087,7 +1087,11 @@ class App {
     // search (in, but every query refused — how the 코레일+ 전환 bit us).
     const label = { korail: '코레일' };
     const loginFailed = Object.keys(this.state?.login_failures || {});
-    const searchFailed = Object.keys(this.state?.search_failures || {});
+    // A blocked provider (KORAIL -2000 이용제한) also sits in search_failures;
+    // show it once, under the row that says why polling stopped.
+    const blocked = Object.keys(this.state?.provider_blocks || {});
+    const searchFailed = Object.keys(this.state?.search_failures || {})
+      .filter(p => !blocked.includes(p));
     if (loginFailed.length) {
       rows.push({
         name: '철도사 로그인',
@@ -1102,6 +1106,13 @@ class App {
         name: '좌석 검색',
         level: 'bad',
         detail: `${searchFailed.map(p => label[p] || p).join(', ')} 전건 거부 · 감시 중단`,
+      });
+    }
+    if (blocked.length) {
+      rows.push({
+        name: '이용제한',
+        level: 'bad',
+        detail: `${blocked.map(p => label[p] || p).join(', ')} 자동화 차단 · 자동 감시 멈춤 (지금 확인으로만 재시도)`,
       });
     }
 

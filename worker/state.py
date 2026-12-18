@@ -161,6 +161,35 @@ def clear_search_failure(state: dict[str, Any], provider: str) -> bool:
     return _clear_outage(state, "search_failures", provider)
 
 
+def record_provider_block(state: dict[str, Any], provider: str, when: str, reason: str) -> bool:
+    """The provider refused us as automation (KORAIL -2000). True if newly
+    blocked. Unlike the outages above there is no daily re-alert: automated
+    polling stops while this entry exists, so there is nothing to re-report."""
+    blocks = state.setdefault("provider_blocks", {})
+    entry = blocks.get(provider)
+    if entry is not None:
+        entry["last_seen"] = when
+        return False
+    blocks[provider] = {"since": when, "last_seen": when, "reason": reason[:300]}
+    return True
+
+
+def provider_block(state: dict[str, Any], provider: str) -> dict[str, Any] | None:
+    return (state.get("provider_blocks") or {}).get(provider)
+
+
+def clear_provider_block(state: dict[str, Any], provider: str) -> bool:
+    return _clear_outage(state, "provider_blocks", provider)
+
+
+def has_outage(state: dict[str, Any], provider: str) -> bool:
+    """Whether the provider is currently not being searched at all."""
+    return any(
+        provider in (state.get(bucket) or {})
+        for bucket in ("login_failures", "search_failures", "provider_blocks")
+    )
+
+
 def _parse_iso(value: str | None) -> datetime | None:
     if not value:
         return None
