@@ -5,6 +5,18 @@ from typing import Protocol, runtime_checkable
 from ..models import Passengers, Reservation, Train, Watch
 
 
+class ProviderBlocked(Exception):
+    """The provider refused this client as unauthorised automation.
+
+    KORAIL answers -2000 이용제한 ("매크로, 데이터센터, VPN 등 미허가 도구")
+    once its environment check rejects us. Since mid-November 2026 KORAIL has
+    been blocking automation tools across the board on purpose, so this is a
+    policy, not an app-update bug to patch: we do not work around it.
+    Repeating the refused request prolongs the restriction and puts the
+    user's account at risk, so the caller stops polling until a person asks.
+    """
+
+
 @runtime_checkable
 class Provider(Protocol):
     name: str
